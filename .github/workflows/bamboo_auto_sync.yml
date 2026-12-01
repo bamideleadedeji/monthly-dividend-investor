@@ -1,0 +1,30 @@
+﻿name: Hands-Free Bamboo US Fill Sync
+
+on:
+  schedule:
+    - cron: '15 21 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-bamboo-fills:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas
+      - name: Sync Bamboo Order Filled Emails via Gmail IMAP
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: python bamboo_auto_sync.py
+      - name: Commit Updated US Holdings Ledger
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "actions-bot@noreply.local"
+          git add my_us_holdings.csv US_DIVIDEND_TRADE_AUDIT.csv bamboo_processed_fills.json
+          git diff --cached --quiet || (git commit -m "chore(bamboo-sync): auto-record new Bamboo fractional fill" && git push)
