@@ -6,31 +6,30 @@ import plotly.express as px
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="US Monthly Dividend Engine — Nigeria Edition", layout="wide")
+st.set_page_config(page_title="US Monthly Dividend Engine — Institutional Nigeria Edition", layout="wide")
 
 HOLDINGS_CSV = "my_us_holdings.csv"
 AUDIT_CSV = "US_DIVIDEND_TRADE_AUDIT.csv"
 US_NRA_TAX_RATE = 0.30
 
+# (Company, Payout Frequency, Asset Sector, Institutional Target Weight %)
 DIVIDEND_UNIVERSE = {
-    "O": ("Realty Income Corp", "Monthly"),
-    "MAIN": ("Main Street Capital", "Monthly"),
-    "ADC": ("Agree Realty Corp", "Monthly"),
-    "STAG": ("STAG Industrial Inc", "Monthly"),
-    "LTC": ("LTC Properties Inc", "Monthly"),
-    "JEPI": ("JPMorgan Equity Premium Income ETF", "Monthly"),
-    "JEPQ": ("JPMorgan Nasdaq Equity Premium ETF", "Monthly"),
-    "SCHD": ("Schwab U.S. Dividend Equity ETF", "Quarterly"),
+    "JEPQ": ("JPMorgan Nasdaq Equity Premium ETF", "Monthly", "Covered-Call ETF", 18.0),
+    "JEPI": ("JPMorgan Equity Premium Income ETF", "Monthly", "Covered-Call ETF", 18.0),
+    "SCHD": ("Schwab U.S. Dividend Equity ETF", "Quarterly", "Dividend Growth ETF", 18.0),
+    "O": ("Realty Income Corp", "Monthly", "Retail Net-Lease REIT", 12.0),
+    "ADC": ("Agree Realty Corp", "Monthly", "Retail Net-Lease REIT", 10.0),
+    "STAG": ("STAG Industrial Inc", "Monthly", "Industrial Logistics REIT", 8.0),
+    "LTC": ("LTC Properties Inc", "Monthly", "Healthcare Senior REIT", 8.0),
+    "MAIN": ("Main Street Capital", "Monthly", "Private Credit BDC", 8.0),
 }
 
 
 def fetch_live_usd_ngn_rate() -> float:
     try:
         fx = yf.download("NGN=X", period="5d", progress=False, auto_adjust=True)
-        close_s = fx["Close"] if "Close" in fx.columns else fx.iloc[:, 0]
-        if isinstance(close_s, pd.DataFrame):
-            close_s = close_s.iloc[:, 0]
-        val = float(close_s.dropna().iloc[-1])
+        col = fx.xs("Close", axis=1, level=0).iloc[:, 0] if isinstance(fx.columns, pd.MultiIndex) else fx["Close"]
+        val = float(col.dropna().iloc[-1])
         if val > 500:
             return round(val, 2)
     except Exception:
@@ -38,24 +37,39 @@ def fetch_live_usd_ngn_rate() -> float:
     return 1550.0
 
 
-def fetch_live_us_metrics(tickers: list[str]) -> tuple[pd.DataFrame, dict[str, float]]:
-    raw = yf.download(tickers, period="6mo", progress=False, auto_adjust=True)
+def fetch_live_market_and_dividends(tickers: list[str]) -> tuple[pd.DataFrame, pd.Series, dict[str, float]]:
+    all_syms = tickers + ["SPY"]
+    raw = yf.download(all_syms, period="1y", progress=False, auto_adjust=False)
     if isinstance(raw.columns, pd.MultiIndex):
-        px_df = raw.xs("Close", axis=1, level=0) if "Close" in raw.columns.get_level_values(0) else raw.xs("Adj Close", axis=1, level=0)
+        lvl0 = raw.columns.get_level_values(0)
+        px_all = raw.xs("Close", axis=1, level=0) if "Close" in lvl0 else raw.xs("Adj Close", axis=1, level=0)
     else:
-        px_df = raw[["Close"]] if "Close" in raw.columns else raw
-    px_df = px_df.dropna(how="all").ffill().bfill()
+        px_all = raw[["Close"]] if "Close" in raw.columns else raw
+    px_all = px_all.dropna(how="all").ffill().bfill()
+    spy_s = px_all["SPY"] if "SPY" in px_all.columns else pd.Series(dtype=float)
+    px_df = px_all[[t for t in tickers if t in px_all.columns]]
 
+    cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=366)
     yields = {}
     for sym in tickers:
+        last_px = float(px_df[sym].iloc[-1]) if sym in px_df.columns else 0.0
+        gross_pct = 0.0
         try:
-            info = yf.Ticker(sym).info or {}
-            dy = float(info.get("dividendYield", 0.0) or 0.0)
-            dy_pct = dy * 100.0 if 0 < dy < 0.35 else dy
-            yields[sym] = round(max(0.0, dy_pct), 2)
+            tk = yf.Ticker(sym)
+            divs = tk.dividends
+            if divs is not None and not divs.empty and last_px > 0:
+                idx = divs.index.tz_localize("UTC") if divs.index.tz is None else divs.index.tz_convert("UTC")
+                trailing_12m = float(divs[idx >= cutoff].sum())
+                if trailing_12m > 0:
+                    gross_pct = (trailing_12m / last_px) * 100.0
+            if gross_pct <= 0:
+                info = tk.info or {}
+                dy = float(info.get("dividendYield", 0.0) or info.get("trailingAnnualDividendYield", 0.0) or 0.0)
+                gross_pct = dy * 100.0 if 0 < dy < 0.35 else dy
         except Exception:
-            yields[sym] = 0.0
-    return px_df, yields
+            gross_pct = 0.0
+        yields[sym] = round(max(0.0, gross_pct), 2)
+    return px_df, spy_s, yields
 
 
 def load_my_holdings() -> pd.DataFrame:
@@ -85,82 +99,129 @@ def save_real_purchase(ticker: str, broker: str, shares_bought: float, fill_pric
 
 
 @st.cache_data(ttl=900)
-def build_live_dip_buy_ticket(budget_usd: float) -> tuple[pd.DataFrame, dict]:
+def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pct: float = 10.0) -> tuple[pd.DataFrame, dict]:
     tickers = list(DIVIDEND_UNIVERSE.keys())
-    px_df, yields = fetch_live_us_metrics(tickers)
+    px_df, spy_s, yields = fetch_live_market_and_dividends(tickers)
     usd_ngn = fetch_live_usd_ngn_rate()
     holdings = load_my_holdings()
+    spy_rets = np.log(spy_s / spy_s.shift(1)).dropna() if not spy_s.empty else pd.Series(dtype=float)
 
-    raw_scores = {}
-    metrics_cache = {}
+    deployable_usd = round(available_cash_usd * (1.0 - cash_reserve_pct / 100.0), 2)
+    reserve_usd = round(available_cash_usd - deployable_usd, 2)
+
+    existing_vals = {}
     for sym in tickers:
+        px_now = float(px_df[sym].iloc[-1])
+        h_row = holdings[holdings["Ticker"] == sym]
+        sh = float(next(iter(h_row["Shares_Owned"]), 0.0)) if not h_row.empty else 0.0
+        existing_vals[sym] = round(sh * px_now, 2)
+    post_total_equity = sum(existing_vals.values()) + deployable_usd
+
+    raw_priority = {}
+    cache = {}
+    for sym in tickers:
+        name, freq, sector, target_wt = DIVIDEND_UNIVERSE[sym]
         s = px_df[sym].dropna()
         px = round(float(s.iloc[-1]), 2)
-        ema50 = float(s.ewm(span=50, adjust=False).mean().iloc[-1])
+        ema50 = round(float(s.ewm(span=50, adjust=False).mean().iloc[-1]), 2)
         delta = s.diff()
         gain = delta.clip(lower=0).rolling(14).mean()
         loss = (-delta.clip(upper=0)).rolling(14).mean()
         rsi = round(float((100.0 - (100.0 / (1.0 + gain / loss.replace(0, np.nan)))).iloc[-1]), 1)
+
+        rets = np.log(s / s.shift(1)).dropna()
+        ann_vol = round(float(rets.std() * np.sqrt(252) * 100.0), 1)
+        max_dd = round(float(((s / s.cummax()) - 1.0).min() * 100.0), 1)
+        beta = 1.0
+        if not spy_rets.empty:
+            aligned = pd.concat([rets, spy_rets], axis=1).dropna()
+            if len(aligned) > 30 and aligned.iloc[:, 1].var() > 0:
+                beta = round(float(aligned.iloc[:, 0].cov(aligned.iloc[:, 1]) / aligned.iloc[:, 1].var()), 2)
+
         gross_yld = yields.get(sym, 0.0)
         net_yld = round(gross_yld * (1.0 - US_NRA_TAX_RATE), 2)
-        discount_pct = round(((ema50 - px) / max(ema50, 1e-6)) * 100.0, 2)
-        # Dynamic Dip-Buy Score: rewards high net yield + oversold RSI (<50) + price below EMA50
-        dip_bonus = max(0.0, (55.0 - rsi) * 0.12) + max(0.0, discount_pct * 0.45)
-        score = round(max(0.5, net_yld + dip_bonus), 2)
-        raw_scores[sym] = score
-        metrics_cache[sym] = (px, round(ema50, 2), rsi, gross_yld, net_yld, discount_pct, score)
+        curr_wt = round((existing_vals[sym] / max(post_total_equity, 1.0)) * 100.0, 1)
+        underweight_gap = max(0.0, target_wt - curr_wt)
 
-    tot_score = sum(raw_scores.values()) or 1.0
+        # Institutional Composite Score (0-100): Yield (35) + Technical Dip (35) + Low-Vol/Quality (30)
+        yld_pts = min(35.0, net_yld * 5.2)
+        disc_pct = ((ema50 - px) / max(ema50, 1e-6)) * 100.0
+        tech_pts = min(35.0, max(5.0, (65.0 - rsi) * 0.75 + max(0.0, disc_pct * 2.5)))
+        risk_pts = min(30.0, max(5.0, 32.0 - ann_vol * 0.55))
+        comp_score = round(yld_pts + tech_pts + risk_pts, 1)
+
+        # Allocation weight combines underweight target gap + composite quality/dip score
+        alloc_driver = (underweight_gap + 2.0) * (comp_score / 50.0) if curr_wt < (target_wt + 3.0) else 0.1
+        raw_priority[sym] = alloc_driver
+        cache[sym] = (px, ema50, rsi, gross_yld, net_yld, ann_vol, max_dd, beta, curr_wt, comp_score)
+
+    tot_driver = sum(raw_priority.values()) or 1.0
     rows = []
     for sym in tickers:
-        name, freq = DIVIDEND_UNIVERSE[sym]
-        px, ema50, rsi, gross_yld, net_yld, disc_pct, score = metrics_cache[sym]
-        wt = raw_scores[sym] / tot_score
-        alloc_usd = round(wt * budget_usd, 2)
-        owned_row = holdings[holdings["Ticker"] == sym]
-        owned_sh = float(next(iter(owned_row["Shares_Owned"]), 0.0)) if not owned_row.empty else 0.0
-        est_net_div = round(((owned_sh * px) + alloc_usd) * (net_yld / 100.0), 2)
-        timing_tag = "BUY THE DIP (Below EMA50)" if px < ema50 and rsi < 50 else ("ACCUMULATE (Neutral RSI)" if rsi <= 65 else "WAIT / OVERBOUGHT (RSI > 65)")
+        name, freq, sector, target_wt = DIVIDEND_UNIVERSE[sym]
+        px, ema50, rsi, gross_yld, net_yld, ann_vol, max_dd, beta, curr_wt, comp_score = cache[sym]
+        buy_usd = round((raw_priority[sym] / tot_driver) * deployable_usd, 2)
+        post_val = round(existing_vals[sym] + buy_usd, 2)
+        post_wt = round((post_val / max(post_total_equity, 1.0)) * 100.0, 1)
+        est_net_div = round(post_val * (net_yld / 100.0), 2)
+        action = "BUY THE DIP" if (px < ema50 and rsi < 50 and curr_wt < target_wt) else ("ACCUMULATE" if curr_wt < target_wt else "HOLD (At Target)")
         rows.append({
-            "Ticker": sym, "Company": name, "Payout": freq, "Live_Price_USD": px, "EMA50_USD": ema50,
-            "RSI_14": rsi, "Net_Yield_After_30pct_Tax": net_yld, "Dip_Buy_Score": score,
-            "Timing_Signal": timing_tag, "Target_Wt_Pct": round(wt * 100.0, 1),
-            "Buy_Order_USD": alloc_usd, "Buy_Order_NGN": round(alloc_usd * usd_ngn, 2),
-            "Fractional_Shares": round(alloc_usd / px, 5) if px > 0 else 0.0,
-            "Owned_Shares": owned_sh, "Est_Net_Annual_Div_USD": est_net_div,
+            "Ticker": sym, "Company": name, "Sector": sector, "Payout": freq,
+            "Live_Price_USD": px, "EMA50_USD": ema50, "RSI_14": rsi,
+            "Gross_Yield_Pct": gross_yld, "Net_Yield_After_30pct_Tax": net_yld,
+            "Ann_Vol_Pct": ann_vol, "Max_DD_Pct": max_dd, "Beta": beta,
+            "Quality_Score": comp_score, "Current_Wt_Pct": curr_wt, "Target_Wt_Pct": target_wt,
+            "Post_Buy_Wt_Pct": post_wt, "Action": action,
+            "Buy_Order_USD": buy_usd, "Buy_Order_NGN": round(buy_usd * usd_ngn, 2),
+            "Fractional_Shares": round(buy_usd / px, 5) if px > 0 else 0.0,
+            "Post_Buy_Value_USD": post_val, "Est_Net_Annual_Div_USD": est_net_div,
         })
-    df = pd.DataFrame(rows).sort_values("Dip_Buy_Score", ascending=False).reset_index(drop=True)
+
+    df = pd.DataFrame(rows).sort_values(["Quality_Score", "Buy_Order_USD"], ascending=[False, False]).reset_index(drop=True)
+    df.insert(0, "Rank", range(1, len(df) + 1))
     meta = {
-        "usd_ngn": usd_ngn,
+        "usd_ngn": usd_ngn, "deployable_usd": deployable_usd, "reserve_usd": reserve_usd,
+        "existing_portfolio_usd": round(sum(existing_vals.values()), 2),
+        "post_total_equity": round(post_total_equity, 2),
         "total_net_annual_div_usd": round(float(df["Est_Net_Annual_Div_USD"].sum()), 2),
         "total_net_monthly_div_usd": round(float(df["Est_Net_Annual_Div_USD"].sum()) / 12.0, 2),
+        "portfolio_beta": round(float((df["Beta"] * (df["Post_Buy_Wt_Pct"] / 100.0)).sum()), 2),
     }
     return df, meta
 
 
 st.sidebar.title("US Monthly Dividend Engine")
-st.sidebar.caption("Live US Prices + Live NGN=X FX + Dynamic Dip-Buy Ranking (Bamboo / Trove / Chaka)")
-budget_usd = st.sidebar.number_input("Deployment Budget ($ USD)", min_value=5.0, max_value=50000.0, value=50.0, step=5.0)
+st.sidebar.caption("Institutional Portfolio Manager Edition | Bamboo / Trove / Chaka")
+avail_cash = st.sidebar.number_input("Available Cash to Deploy ($ USD)", min_value=5.0, max_value=100000.0, value=50.0, step=5.0)
+reserve_pct = st.sidebar.slider("Opportunistic Dip Cash Reserve (%)", min_value=0, max_value=25, value=10, step=5)
 broker_app = st.sidebar.selectbox("Nigerian US-Stock Broker App", ["Bamboo", "Trove", "Chaka"])
 
-df, meta = build_live_dip_buy_ticket(float(budget_usd))
+df, meta = build_institutional_dividend_plan(float(avail_cash), float(reserve_pct))
 usd_ngn = meta["usd_ngn"]
 
-st.title("US Monthly Dividend Engine — Live Dip-Buy & Yield Ranker (Zero Simulations)")
-st.caption(f"Live Yahoo FX: ₦{usd_ngn:,.2f} / $1.00 | Ranked by Net After-Tax Yield (30% US NRA Tax) + Live RSI(14) & EMA50 Pullback Discount")
+st.title("US Monthly Dividend Engine — Institutional Portfolio & Dip-Buy Suite")
+st.caption(f"Live Yahoo FX: ₦{usd_ngn:,.2f} / $1.00 | Trailing 12M Cash Dividends Adjusted for 30% US NRA Tax | {reserve_pct}% Cash Reserve Held for Dips")
 
-k1, k2, k3 = st.columns(3)
-k1.metric("Target Deployment Budget", f"${budget_usd:,.2f}", f"₦{budget_usd * usd_ngn:,.2f} NGN")
-k2.metric("Est. Net Annual Dividend", f"${meta['total_net_annual_div_usd']:,.2f}/yr", "After 30% US Tax")
-k3.metric("Est. Net Monthly Income", f"${meta['total_net_monthly_div_usd']:,.2f}/mo", f"₦{meta['total_net_monthly_div_usd'] * usd_ngn:,.2f}/mo")
+k1, k2, k3, k4 = st.columns(4)
+k1.metric("Deployable Order Cash", f"${meta['deployable_usd']:,.2f}", f"Reserve: ${meta['reserve_usd']:,.2f} ({reserve_pct}%)")
+k2.metric("Post-Buy Portfolio Value", f"${meta['post_total_equity']:,.2f}", f"Existing: ${meta['existing_portfolio_usd']:,.2f}")
+k3.metric("Est. Net Annual Dividend", f"${meta['total_net_annual_div_usd']:,.2f}/yr", f"Monthly: ${meta['total_net_monthly_div_usd']:,.2f}/mo")
+k4.metric("Portfolio Beta (vs SPY)", f"{meta['portfolio_beta']:.2f}", "Institutional Risk Gauge")
 
-tab1, tab2, tab3 = st.tabs(["1. Live Dip-Buy Ranking (Bamboo)", "2. Log Executed Purchase", "3. My Real US Holdings"])
-with tab1:
-    fig = px.bar(df, x="Ticker", y="Dip_Buy_Score", color="Timing_Signal", text="Buy_Order_USD", title="Live Dip-Buy Score (Higher = Better Yield + Pullback Discount Today)")
-    st.plotly_chart(fig, width="stretch")
-    cols = ["Ticker", "Company", "Payout", "Live_Price_USD", "EMA50_USD", "RSI_14", "Net_Yield_After_30pct_Tax", "Timing_Signal", "Buy_Order_USD", "Buy_Order_NGN", "Fractional_Shares"]
+t1, t2, t3, t4 = st.tabs(["1. Ranked Buy Priority", "2. Portfolio & Target Weights", "3. Risk & Sector Exposure", "4. Log Bamboo Purchase"])
+with t1:
+    st.subheader(f"Ranked Fractional Order Ticket for {broker_app} (Adapted to ${avail_cash:,.2f} Cash & Target Weights)")
+    cols = ["Rank", "Ticker", "Company", "Action", "Quality_Score", "Live_Price_USD", "EMA50_USD", "RSI_14", "Gross_Yield_Pct", "Net_Yield_After_30pct_Tax", "Buy_Order_USD", "Buy_Order_NGN", "Fractional_Shares"]
     st.dataframe(df[cols], width="stretch")
-with tab2:
+with t2:
+    w_melt = df.melt(id_vars="Ticker", value_vars=["Current_Wt_Pct", "Post_Buy_Wt_Pct", "Target_Wt_Pct"], var_name="Allocation", value_name="Weight_Pct")
+    st.plotly_chart(px.bar(w_melt, x="Ticker", y="Weight_Pct", color="Allocation", barmode="group", title="Current vs. Post-Buy vs. Institutional Target Allocation (%)"), width="stretch")
+    st.dataframe(df[["Ticker", "Company", "Current_Wt_Pct", "Post_Buy_Wt_Pct", "Target_Wt_Pct", "Post_Buy_Value_USD", "Est_Net_Annual_Div_USD"]], width="stretch")
+with t3:
+    sec_df = df.groupby("Sector", as_index=False)["Post_Buy_Wt_Pct"].sum()
+    st.plotly_chart(px.pie(sec_df, names="Sector", values="Post_Buy_Wt_Pct", title="Post-Buy Asset Class & Sector Diversification (%)"), width="stretch")
+    st.dataframe(df[["Ticker", "Sector", "Ann_Vol_Pct", "Max_DD_Pct", "Beta", "Quality_Score"]], width="stretch")
+with t4:
     with st.form("log_us_buy"):
         c1, c2, c3 = st.columns(3)
         t_sel = c1.selectbox("US Ticker Bought", list(DIVIDEND_UNIVERSE.keys()))
@@ -172,14 +233,3 @@ with tab2:
             st.cache_data.clear()
             st.success(f"Recorded {sh_in:.4f} shares of {t_sel} @ ${px_in:.2f} via {broker_app}!")
             st.rerun()
-with tab3:
-    h_df = load_my_holdings()
-    if h_df.empty:
-        st.info("No real US purchases logged yet. Buy in bits on Bamboo at your convenience, then log each fill in Tab 2.")
-    else:
-        merged = h_df.merge(df[["Ticker", "Live_Price_USD", "Net_Yield_After_30pct_Tax"]], on="Ticker", how="left")
-        merged["Market_Value_USD"] = (merged["Shares_Owned"] * merged["Live_Price_USD"]).round(2)
-        merged["Market_Value_NGN"] = (merged["Market_Value_USD"] * usd_ngn).round(2)
-        merged["Est_Net_Annual_Div_USD"] = (merged["Market_Value_USD"] * merged["Net_Yield_After_30pct_Tax"] / 100.0).round(2)
-        st.dataframe(merged, width="stretch")
-
