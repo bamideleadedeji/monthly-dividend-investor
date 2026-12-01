@@ -32,8 +32,8 @@ def bootstrap_verified_holding() -> None:
 
 def sync_bamboo_fills_from_gmail() -> str:
     bootstrap_verified_holding()
-    g_user = os.getenv("GMAIL_USER", "").strip()
-    g_pass = os.getenv("GMAIL_APP_PASSWORD", "").strip()
+    g_user = os.getenv("BAMBOO_GMAIL_USER", "").strip()
+    g_pass = os.getenv("BAMBOO_GMAIL_APP_PASSWORD", "").strip()
     if not g_user or not g_pass:
         return "Local sync complete: JEPQ 0.17180995 shares @ $54.48 verified."
 

@@ -19,8 +19,8 @@ jobs:
       - run: pip install pandas
       - name: Sync Bamboo Order Filled Emails via Gmail IMAP
         env:
-          GMAIL_USER: ${{ secrets.GMAIL_USER }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          BAMBOO_GMAIL_USER: ${{ secrets.BAMBOO_GMAIL_USER }}
+          BAMBOO_GMAIL_APP_PASSWORD: ${{ secrets.BAMBOO_GMAIL_APP_PASSWORD }}
         run: python bamboo_auto_sync.py
       - name: Commit Updated US Holdings Ledger
         run: |
