@@ -41,8 +41,7 @@ def fetch_live_usd_ngn_rate() -> float:
 def fetch_live_us_metrics(tickers: list[str]) -> tuple[pd.DataFrame, dict[str, float]]:
     raw = yf.download(tickers, period="6mo", progress=False, auto_adjust=True)
     if isinstance(raw.columns, pd.MultiIndex):
-        lvl0 = raw.columns.levels
-        px_df = raw["Close"] if "Close" in lvl0 else raw["Adj Close"]
+        px_df = raw.xs("Close", axis=1, level=0) if "Close" in raw.columns.get_level_values(0) else raw.xs("Adj Close", axis=1, level=0)
     else:
         px_df = raw[["Close"]] if "Close" in raw.columns else raw
     px_df = px_df.dropna(how="all").ffill().bfill()
@@ -183,3 +182,4 @@ with tab3:
         merged["Market_Value_NGN"] = (merged["Market_Value_USD"] * usd_ngn).round(2)
         merged["Est_Net_Annual_Div_USD"] = (merged["Market_Value_USD"] * merged["Net_Yield_After_30pct_Tax"] / 100.0).round(2)
         st.dataframe(merged, width="stretch")
+
