@@ -104,7 +104,7 @@ def save_real_purchase(ticker: str, broker: str, shares_bought: float, fill_pric
     pd.DataFrame([audit_row]).to_csv(AUDIT_CSV, mode="a", header=not os.path.exists(AUDIT_CSV), index=False)
 
 @st.cache_data(ttl=900)
-def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pct: float = 10.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pct: float = 10.0, top2_only: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     holdings = load_my_holdings()
     extra_syms = [s for s in holdings["Ticker"].unique().tolist() if s not in DIVIDEND_UNIVERSE] if not holdings.empty else []
     universe_tickers = list(DIVIDEND_UNIVERSE.keys())
@@ -216,6 +216,24 @@ def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pc
 
     df = pd.DataFrame(rows).sort_values(["Quality_Score", "Buy_Order_USD"], ascending=[False, False]).reset_index(drop=True)
     df.insert(0, "Rank", range(1, len(df) + 1))
+
+    if top2_only and deployable_usd > 0:
+        elig = df[df["Buy_Order_USD"] > 0].head(2)
+        if not elig.empty:
+            top_syms = set(elig["Ticker"].tolist())
+            sub_tot = float(elig["Buy_Order_USD"].sum()) or 1.0
+            for idx, r in df.iterrows():
+                sym = r["Ticker"]
+                new_buy = round((float(r["Buy_Order_USD"]) / sub_tot) * deployable_usd, 2) if sym in top_syms else 0.0
+                new_post = round(existing_vals[sym] + new_buy, 2)
+                df.at[idx, "Buy_Order_USD"] = new_buy
+                df.at[idx, "Buy_Order_NGN"] = round(new_buy * usd_ngn, 2)
+                df.at[idx, "Fractional_Shares"] = round(new_buy / float(r["Live_Price_USD"]), 5) if float(r["Live_Price_USD"]) > 0 else 0.0
+                df.at[idx, "Post_Buy_Value_USD"] = new_post
+                df.at[idx, "Post_Buy_Wt_Pct"] = round((new_post / max(post_total_equity, 1.0)) * 100.0, 1)
+                df.at[idx, "Est_Net_Annual_Div_USD"] = round(new_post * (float(r["Net_Yield_After_30pct_Tax"]) / 100.0), 2)
+                if sym not in top_syms and new_buy == 0.0 and "Near Target" not in str(r["Action"]):
+                    df.at[idx, "Action"] = "DEFERRED (Top-2 Mode)"
     total_ann_div = round(float(df["Est_Net_Annual_Div_USD"].sum()) + extra_annual_div_usd, 2)
     meta = {
         "usd_ngn": usd_ngn, "deployable_usd": deployable_usd, "reserve_usd": reserve_usd,
@@ -232,8 +250,9 @@ st.sidebar.caption("Institutional Portfolio Manager Edition | Bamboo / Trove / C
 avail_cash = st.sidebar.number_input("Available Cash to Deploy ($ USD)", min_value=5.0, max_value=100000.0, value=50.0, step=5.0)
 reserve_pct = st.sidebar.slider("Opportunistic Dip Cash Reserve (%)", min_value=0, max_value=25, value=10, step=5)
 broker_app = st.sidebar.selectbox("Nigerian US-Stock Broker App", ["Bamboo", "Raenest", "Trove", "Chaka"])
+top2_mode = st.sidebar.toggle("Top-2 Concentrated Ticket (Low-Fee Mode)", value=False, help="Routes 100% of deployable cash into the top 2 underweight picks to minimize flat $1.00 broker fees.")
 
-df, holdings_df, meta = build_institutional_dividend_plan(float(avail_cash), float(reserve_pct))
+df, holdings_df, meta = build_institutional_dividend_plan(float(avail_cash), float(reserve_pct), bool(top2_mode))
 usd_ngn = meta["usd_ngn"]
 
 st.title("US Monthly Dividend Engine - Institutional Portfolio & Dip-Buy Suite")
@@ -274,4 +293,5 @@ with t4:
             st.cache_data.clear()
             st.success(f"Recorded {sh_in:.6f} shares of {t_sel} @ ${px_in:.2f} via {broker_app}!")
             st.rerun()
+
 
