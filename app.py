@@ -188,7 +188,7 @@ def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pc
         risk_pts = min(30.0, max(5.0, 32.0 - ann_vol * 0.55))
         comp_score = round(yld_pts + tech_pts + risk_pts, 1)
 
-        alloc_driver = (underweight_gap + 2.0) * (comp_score / 50.0) if curr_wt < (target_wt + 3.0) else 0.1
+        alloc_driver = (underweight_gap + 1.0) * (comp_score / 50.0) if underweight_gap > 1.5 else 0.0
         raw_priority[sym] = alloc_driver
         cache[sym] = (px, ema50, rsi, gross_yld, net_yld, ann_vol, max_dd, beta, curr_wt, comp_score)
 
@@ -201,7 +201,7 @@ def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pc
         post_val = round(existing_vals[sym] + buy_usd, 2)
         post_wt = round((post_val / max(post_total_equity, 1.0)) * 100.0, 1)
         est_net_div = round(post_val * (net_yld / 100.0), 2)
-        action = "BUY THE DIP" if (px < ema50 and rsi < 50 and curr_wt < target_wt) else ("ACCUMULATE" if curr_wt < target_wt else "HOLD (At Target)")
+        action = "HOLD (Near Target)" if underweight_gap <= 1.5 else ("BUY THE DIP" if (px < ema50 and rsi < 50) else "ACCUMULATE")
         rows.append({
             "Ticker": sym, "Company": name, "Sector": sector, "Payout": freq,
             "Live_Price_USD": px, "EMA50_USD": ema50, "RSI_14": rsi,
@@ -274,3 +274,4 @@ with t4:
             st.cache_data.clear()
             st.success(f"Recorded {sh_in:.6f} shares of {t_sel} @ ${px_in:.2f} via {broker_app}!")
             st.rerun()
+
