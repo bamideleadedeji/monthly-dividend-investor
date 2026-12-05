@@ -6,13 +6,12 @@ import plotly.express as px
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="US Monthly Dividend Engine — Institutional Nigeria Edition", layout="wide")
+st.set_page_config(page_title="US Monthly Dividend Engine - Institutional Nigeria Edition", layout="wide")
 
 HOLDINGS_CSV = "my_us_holdings.csv"
 AUDIT_CSV = "US_DIVIDEND_TRADE_AUDIT.csv"
 US_NRA_TAX_RATE = 0.30
 
-# (Company, Payout Frequency, Asset Sector, Institutional Target Weight %)
 DIVIDEND_UNIVERSE = {
     "JEPQ": ("JPMorgan Nasdaq Equity Premium ETF", "Monthly", "Covered-Call ETF", 18.0),
     "JEPI": ("JPMorgan Equity Premium Income ETF", "Monthly", "Covered-Call ETF", 18.0),
@@ -24,6 +23,10 @@ DIVIDEND_UNIVERSE = {
     "MAIN": ("Main Street Capital", "Monthly", "Private Credit BDC", 8.0),
 }
 
+CORE_HOLDING_META = {
+    "VOO": ("Vanguard S&P 500 ETF", "Quarterly", "Core Index ETF"),
+    "XOM": ("Exxon Mobil Corp", "Quarterly", "Energy Dividend Core"),
+}
 
 def fetch_live_usd_ngn_rate() -> float:
     try:
@@ -36,9 +39,8 @@ def fetch_live_usd_ngn_rate() -> float:
         pass
     return 1550.0
 
-
 def fetch_live_market_and_dividends(tickers: list[str]) -> tuple[pd.DataFrame, pd.Series, dict[str, float]]:
-    all_syms = tickers + ["SPY"]
+    all_syms = list(dict.fromkeys(tickers + ["SPY"]))
     raw = yf.download(all_syms, period="1y", progress=False, auto_adjust=False)
     if isinstance(raw.columns, pd.MultiIndex):
         lvl0 = raw.columns.get_level_values(0)
@@ -71,55 +73,92 @@ def fetch_live_market_and_dividends(tickers: list[str]) -> tuple[pd.DataFrame, p
         yields[sym] = round(max(0.0, gross_pct), 2)
     return px_df, spy_s, yields
 
-
 def load_my_holdings() -> pd.DataFrame:
     cols = ["Ticker", "Broker_App", "Shares_Owned", "Avg_Cost_USD"]
     if not os.path.exists(HOLDINGS_CSV):
         pd.DataFrame(columns=cols).to_csv(HOLDINGS_CSV, index=False)
-    return pd.read_csv(HOLDINGS_CSV)
-
+    df = pd.read_csv(HOLDINGS_CSV)
+    if not df.empty:
+        df["Ticker"] = df["Ticker"].astype(str).str.strip().str.upper()
+        df["Broker_App"] = df["Broker_App"].astype(str).str.strip()
+    return df
 
 def save_real_purchase(ticker: str, broker: str, shares_bought: float, fill_price_usd: float) -> None:
     df = load_my_holdings()
     t = ticker.strip().upper()
-    existing = df[df["Ticker"] == t]
+    b = broker.strip()
+    mask = (df["Ticker"] == t) & (df["Broker_App"].str.lower() == b.lower()) if not df.empty else pd.Series(dtype=bool)
+    existing = df[mask] if not df.empty else pd.DataFrame()
     if not existing.empty:
         old_sh = float(next(iter(existing["Shares_Owned"]), 0.0))
         old_cost = float(next(iter(existing["Avg_Cost_USD"]), fill_price_usd))
-        new_sh = round(old_sh + shares_bought, 6)
+        new_sh = round(old_sh + shares_bought, 8)
         new_avg = round(((old_sh * old_cost) + (shares_bought * fill_price_usd)) / max(new_sh, 1e-9), 4)
-        df = df[df["Ticker"] != t]
-        row = {"Ticker": t, "Broker_App": broker, "Shares_Owned": new_sh, "Avg_Cost_USD": new_avg}
+        df = df[~mask]
+        row = {"Ticker": t, "Broker_App": b, "Shares_Owned": new_sh, "Avg_Cost_USD": new_avg}
     else:
-        row = {"Ticker": t, "Broker_App": broker, "Shares_Owned": round(shares_bought, 6), "Avg_Cost_USD": round(fill_price_usd, 4)}
+        row = {"Ticker": t, "Broker_App": b, "Shares_Owned": round(shares_bought, 8), "Avg_Cost_USD": round(fill_price_usd, 4)}
     df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
     df.to_csv(HOLDINGS_CSV, index=False)
-    audit_row = {"Timestamp_WAT": (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S WAT"), "Ticker": t, "Broker": broker, "Action": "BUY_FRACTIONAL", "Shares": round(shares_bought, 6), "Fill_Price_USD": round(fill_price_usd, 2), "Total_USD": round(shares_bought * fill_price_usd, 2)}
+    audit_row = {"Timestamp_WAT": (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S WAT"), "Ticker": t, "Broker": b, "Action": "BUY_FRACTIONAL", "Shares": round(shares_bought, 8), "Fill_Price_USD": round(fill_price_usd, 2), "Total_USD": round(shares_bought * fill_price_usd, 2)}
     pd.DataFrame([audit_row]).to_csv(AUDIT_CSV, mode="a", header=not os.path.exists(AUDIT_CSV), index=False)
 
-
 @st.cache_data(ttl=900)
-def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pct: float = 10.0) -> tuple[pd.DataFrame, dict]:
-    tickers = list(DIVIDEND_UNIVERSE.keys())
-    px_df, spy_s, yields = fetch_live_market_and_dividends(tickers)
-    usd_ngn = fetch_live_usd_ngn_rate()
+def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pct: float = 10.0) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     holdings = load_my_holdings()
+    extra_syms = [s for s in holdings["Ticker"].unique().tolist() if s not in DIVIDEND_UNIVERSE] if not holdings.empty else []
+    universe_tickers = list(DIVIDEND_UNIVERSE.keys())
+    all_fetch_tickers = universe_tickers + extra_syms
+
+    px_df, spy_s, yields = fetch_live_market_and_dividends(all_fetch_tickers)
+    usd_ngn = fetch_live_usd_ngn_rate()
     spy_rets = np.log(spy_s / spy_s.shift(1)).dropna() if not spy_s.empty else pd.Series(dtype=float)
 
     deployable_usd = round(available_cash_usd * (1.0 - cash_reserve_pct / 100.0), 2)
     reserve_usd = round(available_cash_usd - deployable_usd, 2)
 
     existing_vals = {}
-    for sym in tickers:
-        px_now = float(px_df[sym].iloc[-1])
-        h_row = holdings[holdings["Ticker"] == sym]
-        sh = float(next(iter(h_row["Shares_Owned"]), 0.0)) if not h_row.empty else 0.0
+    for sym in universe_tickers:
+        px_now = float(px_df[sym].iloc[-1]) if sym in px_df.columns else 0.0
+        sh = float(holdings.loc[holdings["Ticker"] == sym, "Shares_Owned"].sum()) if not holdings.empty else 0.0
         existing_vals[sym] = round(sh * px_now, 2)
-    post_total_equity = sum(existing_vals.values()) + deployable_usd
+
+    holding_rows = []
+    extra_existing_usd = 0.0
+    extra_annual_div_usd = 0.0
+    if not holdings.empty:
+        for _, h in holdings.iterrows():
+            sym = str(h["Ticker"]).strip().upper()
+            brk = str(h["Broker_App"]).strip()
+            sh = float(h["Shares_Owned"])
+            avg_c = float(h["Avg_Cost_USD"])
+            px_now = round(float(px_df[sym].iloc[-1]), 2) if sym in px_df.columns else avg_c
+            mkt_val = round(sh * px_now, 2)
+            cost_val = round(sh * avg_c, 2)
+            pnl_usd = round(mkt_val - cost_val, 2)
+            gross_y = yields.get(sym, 0.0)
+            net_y = round(gross_y * (1.0 - US_NRA_TAX_RATE), 2)
+            ann_div = round(mkt_val * (net_y / 100.0), 2)
+            if sym in DIVIDEND_UNIVERSE:
+                comp_name, freq, sector, _ = DIVIDEND_UNIVERSE[sym]
+            else:
+                comp_name, freq, sector = CORE_HOLDING_META.get(sym, (sym, "Quarterly", "Core Satellite Equity"))
+                extra_existing_usd += mkt_val
+                extra_annual_div_usd += ann_div
+            holding_rows.append({
+                "Ticker": sym, "Company": comp_name, "Broker_App": brk, "Payout": freq, "Sector": sector,
+                "Shares_Owned": sh, "Avg_Cost_USD": avg_c, "Live_Price_USD": px_now,
+                "Cost_Basis_USD": cost_val, "Market_Value_USD": mkt_val, "Unrealized_PnL_USD": pnl_usd,
+                "Net_Yield_Pct": net_y, "Est_Net_Annual_Div_USD": ann_div, "Est_Net_Monthly_Div_USD": round(ann_div / 12.0, 2),
+            })
+
+    holdings_summary_df = pd.DataFrame(holding_rows)
+    total_existing_usd = round(sum(existing_vals.values()) + extra_existing_usd, 2)
+    post_total_equity = round(total_existing_usd + deployable_usd, 2)
 
     raw_priority = {}
     cache = {}
-    for sym in tickers:
+    for sym in universe_tickers:
         name, freq, sector, target_wt = DIVIDEND_UNIVERSE[sym]
         s = px_df[sym].dropna()
         px = round(float(s.iloc[-1]), 2)
@@ -143,21 +182,19 @@ def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pc
         curr_wt = round((existing_vals[sym] / max(post_total_equity, 1.0)) * 100.0, 1)
         underweight_gap = max(0.0, target_wt - curr_wt)
 
-        # Institutional Composite Score (0-100): Yield (35) + Technical Dip (35) + Low-Vol/Quality (30)
         yld_pts = min(35.0, net_yld * 5.2)
         disc_pct = ((ema50 - px) / max(ema50, 1e-6)) * 100.0
         tech_pts = min(35.0, max(5.0, (65.0 - rsi) * 0.75 + max(0.0, disc_pct * 2.5)))
         risk_pts = min(30.0, max(5.0, 32.0 - ann_vol * 0.55))
         comp_score = round(yld_pts + tech_pts + risk_pts, 1)
 
-        # Allocation weight combines underweight target gap + composite quality/dip score
         alloc_driver = (underweight_gap + 2.0) * (comp_score / 50.0) if curr_wt < (target_wt + 3.0) else 0.1
         raw_priority[sym] = alloc_driver
         cache[sym] = (px, ema50, rsi, gross_yld, net_yld, ann_vol, max_dd, beta, curr_wt, comp_score)
 
     tot_driver = sum(raw_priority.values()) or 1.0
     rows = []
-    for sym in tickers:
+    for sym in universe_tickers:
         name, freq, sector, target_wt = DIVIDEND_UNIVERSE[sym]
         px, ema50, rsi, gross_yld, net_yld, ann_vol, max_dd, beta, curr_wt, comp_score = cache[sym]
         buy_usd = round((raw_priority[sym] / tot_driver) * deployable_usd, 2)
@@ -179,41 +216,44 @@ def build_institutional_dividend_plan(available_cash_usd: float, cash_reserve_pc
 
     df = pd.DataFrame(rows).sort_values(["Quality_Score", "Buy_Order_USD"], ascending=[False, False]).reset_index(drop=True)
     df.insert(0, "Rank", range(1, len(df) + 1))
+    total_ann_div = round(float(df["Est_Net_Annual_Div_USD"].sum()) + extra_annual_div_usd, 2)
     meta = {
         "usd_ngn": usd_ngn, "deployable_usd": deployable_usd, "reserve_usd": reserve_usd,
-        "existing_portfolio_usd": round(sum(existing_vals.values()), 2),
-        "post_total_equity": round(post_total_equity, 2),
-        "total_net_annual_div_usd": round(float(df["Est_Net_Annual_Div_USD"].sum()), 2),
-        "total_net_monthly_div_usd": round(float(df["Est_Net_Annual_Div_USD"].sum()) / 12.0, 2),
+        "existing_portfolio_usd": total_existing_usd,
+        "post_total_equity": post_total_equity,
+        "total_net_annual_div_usd": total_ann_div,
+        "total_net_monthly_div_usd": round(total_ann_div / 12.0, 2),
         "portfolio_beta": round(float((df["Beta"] * (df["Post_Buy_Wt_Pct"] / 100.0)).sum()), 2),
     }
-    return df, meta
-
+    return df, holdings_summary_df, meta
 
 st.sidebar.title("US Monthly Dividend Engine")
-st.sidebar.caption("Institutional Portfolio Manager Edition | Bamboo / Trove / Chaka")
+st.sidebar.caption("Institutional Portfolio Manager Edition | Bamboo / Trove / Chaka / Raenest")
 avail_cash = st.sidebar.number_input("Available Cash to Deploy ($ USD)", min_value=5.0, max_value=100000.0, value=50.0, step=5.0)
 reserve_pct = st.sidebar.slider("Opportunistic Dip Cash Reserve (%)", min_value=0, max_value=25, value=10, step=5)
-broker_app = st.sidebar.selectbox("Nigerian US-Stock Broker App", ["Bamboo", "Trove", "Chaka"])
+broker_app = st.sidebar.selectbox("Nigerian US-Stock Broker App", ["Bamboo", "Raenest", "Trove", "Chaka"])
 
-df, meta = build_institutional_dividend_plan(float(avail_cash), float(reserve_pct))
+df, holdings_df, meta = build_institutional_dividend_plan(float(avail_cash), float(reserve_pct))
 usd_ngn = meta["usd_ngn"]
 
-st.title("US Monthly Dividend Engine — Institutional Portfolio & Dip-Buy Suite")
-st.caption(f"Live Yahoo FX: ₦{usd_ngn:,.2f} / $1.00 | Trailing 12M Cash Dividends Adjusted for 30% US NRA Tax | {reserve_pct}% Cash Reserve Held for Dips")
+st.title("US Monthly Dividend Engine - Institutional Portfolio & Dip-Buy Suite")
+st.caption(f"Live Yahoo FX: NGN {usd_ngn:,.2f} / $1.00 | Trailing 12M Cash Dividends Adjusted for 30% US NRA Tax | {reserve_pct}% Cash Reserve Held for Dips")
 
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Deployable Order Cash", f"${meta['deployable_usd']:,.2f}", f"Reserve: ${meta['reserve_usd']:,.2f} ({reserve_pct}%)")
-k2.metric("Post-Buy Portfolio Value", f"${meta['post_total_equity']:,.2f}", f"Existing: ${meta['existing_portfolio_usd']:,.2f}")
+k2.metric("Post-Buy Portfolio Value", f"${meta['post_total_equity']:,.2f}", f"Existing (All Brokers): ${meta['existing_portfolio_usd']:,.2f}")
 k3.metric("Est. Net Annual Dividend", f"${meta['total_net_annual_div_usd']:,.2f}/yr", f"Monthly: ${meta['total_net_monthly_div_usd']:,.2f}/mo")
 k4.metric("Portfolio Beta (vs SPY)", f"{meta['portfolio_beta']:.2f}", "Institutional Risk Gauge")
 
-t1, t2, t3, t4 = st.tabs(["1. Ranked Buy Priority", "2. Portfolio & Target Weights", "3. Risk & Sector Exposure", "4. Log Bamboo Purchase"])
+t1, t2, t3, t4 = st.tabs(["1. Ranked Buy Priority", "2. Portfolio & Target Weights", "3. Risk & Sector Exposure", f"4. Log {broker_app} Purchase"])
 with t1:
     st.subheader(f"Ranked Fractional Order Ticket for {broker_app} (Adapted to ${avail_cash:,.2f} Cash & Target Weights)")
     cols = ["Rank", "Ticker", "Company", "Action", "Quality_Score", "Live_Price_USD", "EMA50_USD", "RSI_14", "Gross_Yield_Pct", "Net_Yield_After_30pct_Tax", "Buy_Order_USD", "Buy_Order_NGN", "Fractional_Shares"]
     st.dataframe(df[cols], width="stretch")
 with t2:
+    if not holdings_df.empty:
+        st.subheader("Live Multi-Broker Holdings Ledger (Bamboo + Raenest)")
+        st.dataframe(holdings_df, width="stretch")
     w_melt = df.melt(id_vars="Ticker", value_vars=["Current_Wt_Pct", "Post_Buy_Wt_Pct", "Target_Wt_Pct"], var_name="Allocation", value_name="Weight_Pct")
     st.plotly_chart(px.bar(w_melt, x="Ticker", y="Weight_Pct", color="Allocation", barmode="group", title="Current vs. Post-Buy vs. Institutional Target Allocation (%)"), width="stretch")
     st.dataframe(df[["Ticker", "Company", "Current_Wt_Pct", "Post_Buy_Wt_Pct", "Target_Wt_Pct", "Post_Buy_Value_USD", "Est_Net_Annual_Div_USD"]], width="stretch")
@@ -224,12 +264,13 @@ with t3:
 with t4:
     with st.form("log_us_buy"):
         c1, c2, c3 = st.columns(3)
-        t_sel = c1.selectbox("US Ticker Bought", list(DIVIDEND_UNIVERSE.keys()))
+        selectable_tickers = list(dict.fromkeys(list(DIVIDEND_UNIVERSE.keys()) + list(CORE_HOLDING_META.keys())))
+        t_sel = c1.selectbox(f"US Ticker Bought on {broker_app}", selectable_tickers)
         default_px = float(next(iter(df[df["Ticker"] == t_sel]["Live_Price_USD"]), 50.0))
-        sh_in = c2.number_input("Fractional Shares Bought", min_value=0.0001, value=0.1000, step=0.05, format="%.4f")
+        sh_in = c2.number_input("Fractional Shares Bought", min_value=0.000001, value=0.100000, step=0.01, format="%.6f")
         px_in = c3.number_input("Actual Fill Price ($ USD)", min_value=1.0, value=default_px, step=0.10)
-        if st.form_submit_button("Save Real Purchase to Ledger"):
+        if st.form_submit_button(f"Save Real {broker_app} Purchase to Ledger"):
             save_real_purchase(t_sel, broker_app, float(sh_in), float(px_in))
             st.cache_data.clear()
-            st.success(f"Recorded {sh_in:.4f} shares of {t_sel} @ ${px_in:.2f} via {broker_app}!")
+            st.success(f"Recorded {sh_in:.6f} shares of {t_sel} @ ${px_in:.2f} via {broker_app}!")
             st.rerun()
