@@ -450,7 +450,7 @@ def reconcile_holdings_vs_optimal(
         raw = pd.read_csv(hp)
         cols_low = {c.lower().strip(): c for c in raw.columns}
         t_col = next((cols_low[k] for k in ("ticker", "symbol", "asset") if k in cols_low), None)
-        s_col = next((cols_low[k] for k in ("shares", "quantity", "qty", "units") if k in cols_low), None)
+        s_col = next((cols_low[k] for k in ("shares_owned", "shares", "quantity", "qty", "units") if k in cols_low), None)
         if t_col and s_col:
             for _, r in raw.iterrows():
                 t = str(r[t_col]).strip().upper()
