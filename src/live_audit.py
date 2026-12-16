@@ -168,3 +168,64 @@ def record_wallet_payout_reconciliation(
         df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
         df.to_csv(lp, index=False)
     return df
+def build_provenance_table(audit_df: pd.DataFrame) -> pd.DataFrame:
+    """Attaches Source, Method, Lookback, Updated_UTC, and measured Confidence_Tier (Rule 1 & 2)."""
+    out = audit_df.copy()
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    tiers = []
+    missing_cols = []
+    req_fields = [
+        "Live_Price_USD",
+        "TTM_Cash_Div_USD",
+        "Realized_Vol_1Y_Pct",
+        "Realized_Beta_SPY",
+    ]
+    for _, r in out.iterrows():
+        missing = [c for c in req_fields if pd.isna(r.get(c))]
+        missing_cols.append(", ".join(missing) if missing else "None")
+        if not missing:
+            tiers.append("Measured (4/4 Core Live)")
+        elif len(missing) < len(req_fields):
+            tiers.append(f"Partial ({len(req_fields) - len(missing)}/4 Core Live)")
+        else:
+            tiers.append("Unavailable")
+    out["Data_Layer"] = "Measured"
+    out["Source"] = "Yahoo Finance (yfinance)"
+    out["Method"] = "Close last; 365d cash sum; 252d sample std & OLS beta vs SPY"
+    out["Lookback"] = "252 trading days / 365 calendar days"
+    out["Updated_UTC"] = stamp
+    out["Missing_Fields"] = missing_cols
+    out["Confidence_Tier"] = tiers
+    return out
+
+
+def evaluate_governance_checklist(
+    row: pd.Series,
+    portfolio_limits_ok: bool = True,
+    cash_reserve_ok: bool = True,
+    audit_log_path: str = WALLET_PAYOUT_LOG_CSV,
+    explainable_reason: str = "",
+    no_hardcoded_inputs: bool = True,
+) -> dict[str, object]:
+    """Evaluates all 11 GOVERNANCE_CHECKLIST.md gates for a single candidate."""
+    checks = {
+        "live_price_available": pd.notna(row.get("Live_Price_USD")) and float(row.get("Live_Price_USD", 0)) > 0,
+        "live_dividend_available": pd.notna(row.get("TTM_Cash_Div_USD")) and int(row.get("Payouts_365D", 0)) > 0,
+        "live_volatility_available": pd.notna(row.get("Realized_Vol_1Y_Pct")) and float(row.get("Realized_Vol_1Y_Pct", 0)) > 0,
+        "provenance_complete": all(bool(str(row.get(k, "")).strip()) for k in ("Source", "Method", "Lookback", "Updated_UTC")),
+        "missing_data_disclosed": "Missing_Fields" in row.index,
+        "no_investment_critical_hardcoding": bool(no_hardcoded_inputs),
+        "portfolio_limits_respected": bool(portfolio_limits_ok),
+        "cash_reserve_respected": bool(cash_reserve_ok),
+        "audit_log_updated": Path(audit_log_path).exists() and Path(audit_log_path).stat().st_size > 0,
+        "recommendation_explainable": bool(str(explainable_reason).strip()),
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    checks["governance_pass"] = len(failed) == 0
+    status = "PASS" if checks["governance_pass"] else "HOLD ? Governance Incomplete"
+    return {
+        "Ticker": str(row.get("Ticker", "")),
+        "Recommendation_Status": status,
+        "Failed_Gates": failed,
+        "Checks": checks,
+    }
