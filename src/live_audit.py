@@ -125,3 +125,46 @@ def fetch_verified_ticker_audit(tickers: list[str]) -> pd.DataFrame:
             "Data_Provenance": " | ".join(status_parts) if status_parts else "UNVERIFIED",
         })
     return pd.DataFrame(rows)
+WALLET_PAYOUT_LOG_CSV = "wallet_payout_audit_log.csv"
+
+
+def record_wallet_payout_reconciliation(
+    pay_date: str,
+    broker: str,
+    ticker: str,
+    gross_usd: float,
+    actual_wallet_usd: float,
+    tax_rate: float = US_W8BEN_TAX_RATE,
+    log_csv: str = WALLET_PAYOUT_LOG_CSV,
+) -> pd.DataFrame:
+    """Appends a broker dividend credit to CSV and checks cent-level variance vs. model."""
+    calc = settle_broker_dividend_usd(gross_usd, tax_rate=tax_rate)
+    actual_clean = round(float(actual_wallet_usd), 2)
+    variance = round(actual_clean - calc["settled_wallet_usd"], 2)
+    row = {
+        "Pay_Date": str(pay_date).strip(),
+        "Broker": str(broker).strip(),
+        "Ticker": str(ticker).strip().upper(),
+        "Gross_Credited_USD": calc["gross_credited_usd"],
+        "Exact_AfterTax_USD": calc["exact_after_tax_usd"],
+        "Model_Settled_USD": calc["settled_wallet_usd"],
+        "Actual_Wallet_USD": actual_clean,
+        "Variance_USD": variance,
+        "Effective_Withholding_Pct": calc["effective_withholding_pct"],
+        "Status": "MATCH" if abs(variance) < 1e-6 else "VARIANCE",
+    }
+    lp = Path(log_csv)
+    if lp.exists():
+        df = pd.read_csv(lp)
+    else:
+        df = pd.DataFrame(columns=list(row.keys()))
+    dup = (
+        (df["Pay_Date"].astype(str) == row["Pay_Date"])
+        & (df["Broker"].astype(str) == row["Broker"])
+        & (df["Ticker"].astype(str) == row["Ticker"])
+        & (pd.to_numeric(df["Gross_Credited_USD"], errors="coerce") == row["Gross_Credited_USD"])
+    )
+    if not dup.any():
+        df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+        df.to_csv(lp, index=False)
+    return df

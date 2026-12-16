@@ -1,6 +1,7 @@
+from pathlib import Path
 """Institutional Dividend Income Research Platform ? Reusable Multi-User Desk."""
 import streamlit as st
-from src.live_audit import fetch_verified_ticker_audit, settle_broker_dividend_usd
+from src.live_audit import WALLET_PAYOUT_LOG_CSV, fetch_verified_ticker_audit, record_wallet_payout_reconciliation, settle_broker_dividend_usd
 from src.institutional_income_platform import (
     MacroSnapshot,
     build_optimal_income_portfolio,
@@ -112,3 +113,15 @@ with tabs[t_idx]:
             st.dataframe(fetch_verified_ticker_audit(audit_list), use_container_width=True)
         gross_test = st.number_input("Test Broker Gross Dividend Credit ($)", min_value=0.01, max_value=1000.0, value=0.02, step=0.01)
         st.json(settle_broker_dividend_usd(gross_test))
+        st.subheader("Wallet Payout Reconciliation Log (Bamboo & Raenest)")
+        with st.form("wallet_payout_form"):
+            p_date = st.text_input("Payment Date (YYYY-MM-DD)", value="2026-12-15")
+            p_broker = st.selectbox("Broker", ["Bamboo", "Raenest"])
+            p_ticker = st.text_input("Ticker", value="MAIN")
+            p_gross = st.number_input("Gross Dividend ($)", min_value=0.01, max_value=10000.0, value=0.02, step=0.01)
+            p_actual = st.number_input("Actual Wallet Credit ($)", min_value=0.00, max_value=10000.0, value=0.01, step=0.01)
+            if st.form_submit_button("Log & Reconcile Payout"):
+                record_wallet_payout_reconciliation(p_date, p_broker, p_ticker, p_gross, p_actual)
+        if Path(WALLET_PAYOUT_LOG_CSV).exists():
+            import pandas as _pd
+            st.dataframe(_pd.read_csv(WALLET_PAYOUT_LOG_CSV), use_container_width=True)

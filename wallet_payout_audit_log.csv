@@ -1,0 +1,2 @@
+Pay_Date,Broker,Ticker,Gross_Credited_USD,Exact_AfterTax_USD,Model_Settled_USD,Actual_Wallet_USD,Variance_USD,Effective_Withholding_Pct,Status
+2026-12-15,Bamboo,MAIN,0.02,0.014,0.01,0.01,0.0,50.0,MATCH

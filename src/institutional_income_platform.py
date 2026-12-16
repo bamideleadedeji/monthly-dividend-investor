@@ -113,6 +113,7 @@ def detect_macro_regime(snap: MacroSnapshot | None = None) -> MacroSnapshot:
 def build_institutional_universe_table(
     macro: MacroSnapshot | None = None,
     w8ben_tax_rate: float = US_W8BEN_TAX_RATE,
+    use_live_audit: bool = False,
 ) -> pd.DataFrame:
     """Builds Layer 2 (Income Intelligence), Layer 3 (Quality), and Layer 8 (Explainability)."""
     m = detect_macro_regime(macro)
@@ -185,7 +186,24 @@ def build_institutional_universe_table(
             "Cut_Prob_Pct": cut_prob_pct,
             "Explainable_Reason": explain,
         })
-    return pd.DataFrame(rows).sort_values("Income_Quality_Score", ascending=False).reset_index(drop=True)
+    df_out = pd.DataFrame(rows)
+    df_out["Data_Provenance"] = "STATIC_BASELINE"
+    if use_live_audit:
+        from src.live_audit import fetch_verified_ticker_audit
+        live_df = fetch_verified_ticker_audit(df_out["Ticker"].tolist()).set_index("Ticker")
+        for i, r in df_out.iterrows():
+            t = r["Ticker"]
+            if t in live_df.index:
+                lr = live_df.loc[t]
+                if pd.notna(lr["Live_Price_USD"]):
+                    df_out.at[i, "Price_USD"] = float(lr["Live_Price_USD"])
+                df_out.at[i, "Gross_Yield_Pct"] = float(lr["Trailing_Gross_Yield_Pct"]) if pd.notna(lr["Trailing_Gross_Yield_Pct"]) else np.nan
+                df_out.at[i, "After_Tax_Yield_Pct"] = float(lr["Trailing_AfterTax_Yield_Pct"]) if pd.notna(lr["Trailing_AfterTax_Yield_Pct"]) else np.nan
+                df_out.at[i, "Ann_Vol_Pct"] = float(lr["Realized_Vol_1Y_Pct"]) if pd.notna(lr["Realized_Vol_1Y_Pct"]) else np.nan
+                df_out.at[i, "Beta"] = float(lr["Realized_Beta_SPY"]) if pd.notna(lr["Realized_Beta_SPY"]) else np.nan
+                df_out.at[i, "Payout_Ratio_Pct"] = float(lr["Reported_Payout_Ratio_Pct"]) if pd.notna(lr["Reported_Payout_Ratio_Pct"]) else np.nan
+                df_out.at[i, "Data_Provenance"] = str(lr["Data_Provenance"])
+    return df_out.sort_values("Income_Quality_Score", ascending=False).reset_index(drop=True)
 
 
 def _normalize_capped(raw: pd.Series, cap: float = 0.35) -> pd.Series:
