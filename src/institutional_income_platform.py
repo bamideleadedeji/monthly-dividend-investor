@@ -438,29 +438,50 @@ def reconcile_holdings_vs_optimal(
     holdings_csv: str = "my_us_holdings.csv",
     drift_band_pct: float = 1.5,
 ) -> pd.DataFrame:
-    """Reconciles existing my_us_holdings.csv positions against optimal target weights."""
+    """Reconciles my_us_holdings.csv with Broker_App and caps BUY orders strictly to deployable_usd."""
     alloc: pd.DataFrame = result["allocation"]
     univ: pd.DataFrame = result["universe"]
     px_map = dict(zip(univ["Ticker"], univ["Price_USD"]))
     target_map = dict(zip(alloc["Ticker"], alloc["Weight_Pct"]))
 
     held_shares: dict[str, float] = {}
+    broker_map: dict[str, set[str]] = {}
     hp = Path(holdings_csv)
     if hp.exists():
         raw = pd.read_csv(hp)
         cols_low = {c.lower().strip(): c for c in raw.columns}
         t_col = next((cols_low[k] for k in ("ticker", "symbol", "asset") if k in cols_low), None)
         s_col = next((cols_low[k] for k in ("shares_owned", "shares", "quantity", "qty", "units") if k in cols_low), None)
+        b_col = next((cols_low[k] for k in ("broker_app", "broker", "platform") if k in cols_low), None)
         if t_col and s_col:
             for _, r in raw.iterrows():
                 t = str(r[t_col]).strip().upper()
                 q = pd.to_numeric(r[s_col], errors="coerce")
                 if t and t != "NAN" and pd.notna(q) and float(q) > 0:
                     held_shares[t] = held_shares.get(t, 0.0) + float(q)
+                    if b_col and pd.notna(r[b_col]):
+                        broker_map.setdefault(t, set()).add(str(r[b_col]).strip())
 
     all_tkrs = sorted(set(held_shares.keys()) | set(target_map.keys()))
     total_held_usd = sum(held_shares.get(t, 0.0) * float(px_map.get(t, 0.0)) for t in all_tkrs)
-    total_post_usd = total_held_usd + float(result["deployable_usd"])
+    deploy_cap = float(result["deployable_usd"])
+    total_post_usd = total_held_usd + deploy_cap
+
+    raw_gaps: dict[str, float] = {}
+    for t in all_tkrs:
+        val_usd = held_shares.get(t, 0.0) * float(px_map.get(t, 0.0))
+        tgt_w = float(target_map.get(t, 0.0))
+        cur_w = (val_usd / total_held_usd * 100.0) if total_held_usd > 0 else 0.0
+        gap = max(0.0, total_post_usd * (tgt_w / 100.0) - val_usd)
+        if tgt_w > 0.0 and abs(cur_w - tgt_w) > drift_band_pct and gap > 0.0:
+            raw_gaps[t] = gap
+
+    gap_sum = sum(raw_gaps.values())
+    scale = min(1.0, deploy_cap / gap_sum) if gap_sum > 0 else 0.0
+    capped_buys = {t: round(g * scale, 2) for t, g in raw_gaps.items()}
+    if capped_buys and gap_sum >= deploy_cap:
+        top_t = max(capped_buys, key=capped_buys.get)
+        capped_buys[top_t] = round(capped_buys[top_t] + (deploy_cap - sum(capped_buys.values())), 2)
 
     rows = []
     for t in all_tkrs:
@@ -470,18 +491,18 @@ def reconcile_holdings_vs_optimal(
         cur_w = round((val_usd / total_held_usd * 100.0) if total_held_usd > 0 else 0.0, 2)
         tgt_w = round(float(target_map.get(t, 0.0)), 2)
         drift = round(cur_w - tgt_w, 2)
-        target_usd = round(total_post_usd * (tgt_w / 100.0), 2)
-        delta_usd = round(target_usd - val_usd, 2)
+        brokers = "/".join(sorted(broker_map[t])) if t in broker_map else "Bamboo (New)"
         if tgt_w == 0.0 and sh > 0:
             action = "HOLD (Non-Target Core)"
+        elif t in capped_buys and capped_buys[t] > 0:
+            action = f"BUY +${capped_buys[t]:.2f}"
         elif abs(drift) <= drift_band_pct:
             action = "HOLD (Within 1.5% Band)"
-        elif delta_usd > 0:
-            action = f"BUY +${delta_usd:.2f}"
         else:
-            action = f"TRIM ${abs(delta_usd):.2f}"
+            action = "HOLD (Overweight vs Target)"
         rows.append({
             "Ticker": t,
+            "Broker_App": brokers,
             "Shares_Held": sh,
             "Price_USD": px,
             "Current_Value_USD": val_usd,
