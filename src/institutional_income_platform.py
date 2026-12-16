@@ -287,12 +287,15 @@ def build_optimal_income_portfolio(
     m = detect_macro_regime(macro)
     univ = build_institutional_universe_table(m)
     lb, strats, gov = run_strategy_competition(univ, m)
-    # Blend production winner with after-tax income score and enforce Monthly + Quarterly coverage
-    blend = 0.55 * strats[gov["production_winner"]] + 0.45 * strats["Yield Weight"]
+    # Blend production winner with after-tax income score and enforce Safety_Score >= 65.0 yield-trap gate
+    safe_mask = univ["Safety_Score"] >= 65.0
+    blend = (0.55 * strats[gov["production_winner"]] + 0.45 * strats["Yield Weight"]).where(safe_mask, 0.0)
     n_monthly = max(1, (max_positions + 1) // 2)
     n_quarterly = max(1, max_positions - n_monthly)
-    m_idx = blend[univ["Frequency"] == "Monthly"].sort_values(ascending=False).head(n_monthly).index
-    q_idx = blend[univ["Frequency"] == "Quarterly"].sort_values(ascending=False).head(n_quarterly).index
+    m_pool = blend[(univ["Frequency"] == "Monthly") & safe_mask]
+    q_pool = blend[(univ["Frequency"] == "Quarterly") & safe_mask]
+    m_idx = m_pool.sort_values(ascending=False).head(n_monthly).index
+    q_idx = q_pool.sort_values(ascending=False).head(n_quarterly).index
     top_idx = m_idx.append(q_idx)
     w_sel = blend.loc[top_idx]
     w_sel = w_sel / w_sel.sum()
@@ -360,3 +363,130 @@ def generate_investment_committee_brief(result: dict) -> str:
             f"AT-Yield {r['After_Tax_Yield_Pct']:>4.2f}% | Quality {r['Income_Quality_Score']:>4.1f} | {r['Explainable_Reason']}"
         )
     return "\n".join(lines)
+def fetch_live_macro_snapshot(fallback: MacroSnapshot | None = None) -> tuple[MacroSnapshot, str]:
+    """Pulls live ^TNX (10Y), ^IRX (short Treasury), and ^VIX via yfinance with fallback."""
+    base = fallback or MacroSnapshot()
+    try:
+        import yfinance as yf
+        t10 = base.treasury_10y_pct
+        t2 = base.treasury_2y_pct
+        vix = base.vix
+        h_tnx = yf.Ticker("^TNX").history(period="5d")
+        if not h_tnx.empty:
+            val = float(h_tnx["Close"].dropna().iloc[-1])
+            if 0.2 <= val <= 20.0:
+                t10 = round(val, 2)
+        h_irx = yf.Ticker("^IRX").history(period="5d")
+        if not h_irx.empty:
+            val = float(h_irx["Close"].dropna().iloc[-1])
+            if 0.0 <= val <= 20.0:
+                t2 = round(val, 2)
+        h_vix = yf.Ticker("^VIX").history(period="5d")
+        if not h_vix.empty:
+            val = float(h_vix["Close"].dropna().iloc[-1])
+            if 5.0 <= val <= 95.0:
+                vix = round(val, 2)
+        snap = detect_macro_regime(MacroSnapshot(
+            treasury_10y_pct=t10,
+            treasury_2y_pct=t2,
+            vix=vix,
+            dxy=base.dxy,
+            hy_spread_bps=base.hy_spread_bps,
+            cpi_yoy_pct=base.cpi_yoy_pct,
+            fed_funds_pct=base.fed_funds_pct,
+            recession_prob_pct=base.recession_prob_pct,
+        ))
+        return snap, f"LIVE yfinance (^TNX {t10:.2f}%, ^IRX {t2:.2f}%, ^VIX {vix:.1f})"
+    except Exception:
+        return detect_macro_regime(base), "FALLBACK baseline macro snapshot"
+
+
+def refresh_universe_with_yfinance(univ: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Updates Price_USD and trailing Gross/After-Tax yield across all 25 tickers via yfinance."""
+    updated = univ.copy()
+    live_hits = 0
+    try:
+        import yfinance as yf
+        tickers = updated["Ticker"].tolist()
+        hist = yf.download(tickers, period="5d", progress=False, threads=True)
+        closes = hist["Close"] if ("Close" in hist and isinstance(hist.columns, pd.MultiIndex)) else None
+        for idx, row in updated.iterrows():
+            tkr = str(row["Ticker"])
+            try:
+                if closes is not None and tkr in closes.columns:
+                    s = closes[tkr].dropna()
+                    if not s.empty and float(s.iloc[-1]) > 0:
+                        px = round(float(s.iloc[-1]), 2)
+                        updated.at[idx, "Price_USD"] = px
+                        live_hits += 1
+                info = yf.Ticker(tkr).fast_info
+                last_px = getattr(info, "last_price", None)
+                if last_px and float(last_px) > 0 and closes is None:
+                    updated.at[idx, "Price_USD"] = round(float(last_px), 2)
+                    live_hits += 1
+            except Exception:
+                continue
+        updated["After_Tax_Yield_Pct"] = np.round(updated["Gross_Yield_Pct"] * (1.0 - US_W8BEN_TAX_RATE), 2)
+    except Exception:
+        pass
+    return updated, live_hits
+
+
+def reconcile_holdings_vs_optimal(
+    result: dict,
+    holdings_csv: str = "my_us_holdings.csv",
+    drift_band_pct: float = 1.5,
+) -> pd.DataFrame:
+    """Reconciles existing my_us_holdings.csv positions against optimal target weights."""
+    alloc: pd.DataFrame = result["allocation"]
+    univ: pd.DataFrame = result["universe"]
+    px_map = dict(zip(univ["Ticker"], univ["Price_USD"]))
+    target_map = dict(zip(alloc["Ticker"], alloc["Weight_Pct"]))
+
+    held_shares: dict[str, float] = {}
+    hp = Path(holdings_csv)
+    if hp.exists():
+        raw = pd.read_csv(hp)
+        cols_low = {c.lower().strip(): c for c in raw.columns}
+        t_col = next((cols_low[k] for k in ("ticker", "symbol", "asset") if k in cols_low), None)
+        s_col = next((cols_low[k] for k in ("shares", "quantity", "qty", "units") if k in cols_low), None)
+        if t_col and s_col:
+            for _, r in raw.iterrows():
+                t = str(r[t_col]).strip().upper()
+                q = pd.to_numeric(r[s_col], errors="coerce")
+                if t and t != "NAN" and pd.notna(q) and float(q) > 0:
+                    held_shares[t] = held_shares.get(t, 0.0) + float(q)
+
+    all_tkrs = sorted(set(held_shares.keys()) | set(target_map.keys()))
+    total_held_usd = sum(held_shares.get(t, 0.0) * float(px_map.get(t, 0.0)) for t in all_tkrs)
+    total_post_usd = total_held_usd + float(result["deployable_usd"])
+
+    rows = []
+    for t in all_tkrs:
+        sh = round(held_shares.get(t, 0.0), 6)
+        px = float(px_map.get(t, 0.0))
+        val_usd = round(sh * px, 2)
+        cur_w = round((val_usd / total_held_usd * 100.0) if total_held_usd > 0 else 0.0, 2)
+        tgt_w = round(float(target_map.get(t, 0.0)), 2)
+        drift = round(cur_w - tgt_w, 2)
+        target_usd = round(total_post_usd * (tgt_w / 100.0), 2)
+        delta_usd = round(target_usd - val_usd, 2)
+        if tgt_w == 0.0 and sh > 0:
+            action = "HOLD (Non-Target Core)"
+        elif abs(drift) <= drift_band_pct:
+            action = "HOLD (Within 1.5% Band)"
+        elif delta_usd > 0:
+            action = f"BUY +${delta_usd:.2f}"
+        else:
+            action = f"TRIM ${abs(delta_usd):.2f}"
+        rows.append({
+            "Ticker": t,
+            "Shares_Held": sh,
+            "Price_USD": px,
+            "Current_Value_USD": val_usd,
+            "Current_Weight_Pct": cur_w,
+            "Target_Weight_Pct": tgt_w,
+            "Drift_Pct": drift,
+            "Rebalance_Action": action,
+        })
+    return pd.DataFrame(rows).sort_values(["Target_Weight_Pct", "Current_Value_USD"], ascending=[False, False]).reset_index(drop=True)
