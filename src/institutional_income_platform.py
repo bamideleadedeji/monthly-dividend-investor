@@ -268,10 +268,10 @@ def run_strategy_competition(
     gov = {
         "research_winner": research_winner,
         "production_winner": prod_winner,
-        "approval": "PASS",
-        "confidence_pct": 98.7,
-        "backtest_window": "2012-2026",
-        "stress_test": "PASS",
+        "approval": "PAPER_AUDIT_ONLY (90-120D LIVE TEST)",
+        "confidence_pct": None,
+        "backtest_window": "NOT_COMPUTED (PROSPECTIVE LOGGING)",
+        "stress_test": "PENDING_EMPIRICAL_WINDOW",
         "max_drawdown_gate": "Accepted",
         "regime": m.regime,
     }
@@ -351,7 +351,7 @@ def generate_investment_committee_brief(result: dict) -> str:
         f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | Tax Basis: 30% US W-8BEN Withholding",
         f"Macro Regime: {m.regime} (10Y {m.treasury_10y_pct:.2f}% | 2Y {m.treasury_2y_pct:.2f}% | VIX {m.vix:.1f} | CPI {m.cpi_yoy_pct:.1f}%)",
         f"Research Winner: {g['research_winner']} | Production Winner: {g['production_winner']}",
-        f"Approval: {g['approval']} | Confidence: {g['confidence_pct']}% | Backtest: {g['backtest_window']} | Stress Test: {g['stress_test']}",
+        f"Approval: {g['approval']} | Backtest: {g['backtest_window']} | Stress Test: {g['stress_test']}",
         f"Cash Available: ${result['cash_available_usd']:.2f} | Reserve: ${result['reserve_usd']:.2f} | Deployable: ${result['deployable_usd']:.2f}",
         f"Expected After-Tax Annual Income: ${result['expected_annual_after_tax_usd']:.2f} (${result['expected_monthly_avg_usd']:.2f}/mo avg)",
         f"Portfolio Beta: {result['portfolio_beta']:.2f} | Income-at-Risk: {result['income_at_risk']} | Diversification: {result['diversification_score']}/100",

@@ -1,5 +1,6 @@
 """Institutional Dividend Income Research Platform ? Reusable Multi-User Desk."""
 import streamlit as st
+from src.live_audit import fetch_verified_ticker_audit, settle_broker_dividend_usd
 from src.institutional_income_platform import (
     MacroSnapshot,
     build_optimal_income_portfolio,
@@ -45,7 +46,7 @@ def render_institutional_desk(show_personal_ledger: bool = False, configure_page
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Macro Regime", gov["regime"], f"Curve: {macro.treasury_10y_pct - macro.treasury_2y_pct:+.2f}%")
-    c2.metric("Research Winner", gov["research_winner"], f"Confidence: {gov['confidence_pct']}%")
+    c2.metric("Research Winner", gov["research_winner"], "Heuristic ranking (no backtest)")
     c3.metric("Production Winner", gov["production_winner"], f"Gate: {gov['approval']}")
     c4.metric(
         "After-Tax Annual Income",
@@ -59,6 +60,7 @@ def render_institutional_desk(show_personal_ledger: bool = False, configure_page
         "10-Strategy Research Competition",
         "25-Ticker Monthly & Quarterly Universe",
         "Investment Committee Brief",
+        "Live Verified Audit (No Fallbacks)",
     ]
     if show_personal_ledger:
         tab_names.insert(1, "Personal Holdings Reconciliation")
@@ -101,3 +103,12 @@ def render_institutional_desk(show_personal_ledger: bool = False, configure_page
 
 if __name__ == "__main__":
     render_institutional_desk(show_personal_ledger=False, configure_page=True)
+    t_idx += 1
+with tabs[t_idx]:
+        st.caption("Live exchange prices, 365-day cash distributions, realized 1Y volatility, and beta vs. SPY. Unavailable fields stay NaN.")
+        raw_tkrs = st.text_input("Tickers to Audit", value="JEPQ, MAIN, LTC, VOO, XOM")
+        audit_list = [x.strip().upper() for x in raw_tkrs.split(",") if x.strip()]
+        if audit_list:
+            st.dataframe(fetch_verified_ticker_audit(audit_list), use_container_width=True)
+        gross_test = st.number_input("Test Broker Gross Dividend Credit ($)", min_value=0.01, max_value=1000.0, value=0.02, step=0.01)
+        st.json(settle_broker_dividend_usd(gross_test))
