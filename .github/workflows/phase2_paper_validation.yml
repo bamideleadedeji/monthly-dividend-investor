@@ -15,7 +15,8 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - name: Append Observation
-        run: python -c "from src.governance_memo import build_governed_recommendation_record, save_governance_record; from src.paper_ledger import record_paper_observation; from src.validation_health import format_weekly_validation_report; w = {'LOW': 0.199, 'AVGO': 0.180, 'JEPQ': 0.173, 'SCHD': 0.159, 'MAIN': 0.152, 'JEPI': 0.136}; save_governance_record(build_governed_recommendation_record(w, cash_reserve_pct=0.10)); record_paper_observation(w, cash_reserve_pct=0.10); print(format_weekly_validation_report('Daily Validation Health Check'))"
+        run: |
+          python -c "from src.governance_memo import build_governed_recommendation_record, save_governance_record; from src.paper_ledger import record_paper_observation; from src.validation_health import format_weekly_validation_report; w = {'LOW': 0.199, 'AVGO': 0.180, 'JEPQ': 0.173, 'SCHD': 0.159, 'MAIN': 0.152, 'JEPI': 0.136}; save_governance_record(build_governed_recommendation_record(w, cash_reserve_pct=0.10)); record_paper_observation(w, cash_reserve_pct=0.10); print(format_weekly_validation_report('Daily Validation Health Check'))"
       - name: Commit Observation
         run: |
           git config user.name 'github-actions[bot]'
