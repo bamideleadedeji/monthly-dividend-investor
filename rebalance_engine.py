@@ -15,7 +15,7 @@ DIVIDEND_UNIVERSE = {
     "O": ("Realty Income Corp", "Monthly"),
     "MAIN": ("Main Street Capital", "Monthly"),
     "ADC": ("Agree Realty Corp", "Monthly"),
-    "STAG": ("STAG Industrial Inc", "Monthly"),
+    "STAG": ("STAG Industrial Inc", "Quarterly"),
     "LTC": ("LTC Properties Inc", "Monthly"),
     "JEPI": ("JPMorgan Equity Premium Income ETF", "Monthly"),
     "SCHD": ("Schwab U.S. Dividend Equity ETF", "Quarterly"),

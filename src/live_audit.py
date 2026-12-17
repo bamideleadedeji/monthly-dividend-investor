@@ -230,3 +230,25 @@ def evaluate_governance_checklist(
         "Failed_Gates": failed,
         "Checks": checks,
     }
+def classify_payout_count(payouts_365d: int | float | None) -> str:
+    """Classifies payout schedule strictly from observed 365-day cash distributions."""
+    if payouts_365d is None or pd.isna(payouts_365d):
+        return "Unverified"
+    n = int(payouts_365d)
+    if n >= 10:
+        return "Monthly"
+    if 3 <= n <= 6:
+        return "Quarterly"
+    if n in (1, 2):
+        return "Semi-Annual / Annual"
+    if n == 0:
+        return "None / Unverified"
+    return f"Irregular ({n}/yr)"
+
+def resolve_live_frequencies(tickers: list[str]) -> dict[str, str]:
+    """Returns {TICKER: live frequency label} derived from 365-day Yahoo Finance payouts."""
+    df = fetch_verified_ticker_audit(tickers)
+    return {
+        str(r["Ticker"]): classify_payout_count(r["Payouts_365D"])
+        for _, r in df.iterrows()
+    }

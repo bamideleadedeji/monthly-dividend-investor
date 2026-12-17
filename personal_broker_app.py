@@ -21,7 +21,7 @@ DIVIDEND_UNIVERSE = {
     "MAIN": ("Main Street Capital", "Monthly", "Private Credit BDC", 8.0, 4),
     "DIVO": ("Amplify CWP Enhanced Dividend ETF", "Monthly", "Tactical Covered-Call ETF", 7.0, 5),
     "ADC":  ("Agree Realty Corp", "Monthly", "Retail Net-Lease REIT", 5.0, 6),
-    "STAG": ("STAG Industrial Inc", "Monthly", "Industrial Logistics REIT", 5.0, 7),
+    "STAG": ("STAG Industrial Inc", "Quarterly", "Industrial Logistics REIT", 5.0, 7),
     "LTC":  ("LTC Properties Inc", "Monthly", "Healthcare Senior REIT", 5.0, 8),
     # Phase 2: Quarterly Dividend Compounders (Ranked #1 - #6)
     "VOO":  ("Vanguard S&P 500 ETF", "Quarterly", "Core S&P 500 ETF", 10.0, 1),
