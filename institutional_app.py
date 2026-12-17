@@ -1,7 +1,13 @@
-from pathlib import Path
 """Institutional Dividend Income Research Platform ? Reusable Multi-User Desk."""
+from pathlib import Path
+import pandas as pd
 import streamlit as st
-from src.live_audit import WALLET_PAYOUT_LOG_CSV, fetch_verified_ticker_audit, record_wallet_payout_reconciliation, settle_broker_dividend_usd
+from src.live_audit import (
+    WALLET_PAYOUT_LOG_CSV,
+    fetch_verified_ticker_audit,
+    record_wallet_payout_reconciliation,
+    settle_broker_dividend_usd,
+)
 from src.institutional_income_platform import (
     MacroSnapshot,
     build_optimal_income_portfolio,
@@ -100,12 +106,9 @@ def render_institutional_desk(show_personal_ledger: bool = False, configure_page
         brief = generate_investment_committee_brief(res)
         st.download_button("Download Investment Committee Brief (.txt)", brief, file_name="investment_committee_brief.txt")
         st.code(brief, language="text")
-
-
-if __name__ == "__main__":
-    render_institutional_desk(show_personal_ledger=False, configure_page=True)
     t_idx += 1
-with tabs[t_idx]:
+
+    with tabs[t_idx]:
         st.caption("Live exchange prices, 365-day cash distributions, realized 1Y volatility, and beta vs. SPY. Unavailable fields stay NaN.")
         raw_tkrs = st.text_input("Tickers to Audit", value="JEPQ, MAIN, LTC, VOO, XOM")
         audit_list = [x.strip().upper() for x in raw_tkrs.split(",") if x.strip()]
@@ -123,5 +126,8 @@ with tabs[t_idx]:
             if st.form_submit_button("Log & Reconcile Payout"):
                 record_wallet_payout_reconciliation(p_date, p_broker, p_ticker, p_gross, p_actual)
         if Path(WALLET_PAYOUT_LOG_CSV).exists():
-            import pandas as _pd
-            st.dataframe(_pd.read_csv(WALLET_PAYOUT_LOG_CSV), use_container_width=True)
+            st.dataframe(pd.read_csv(WALLET_PAYOUT_LOG_CSV), use_container_width=True)
+
+
+if __name__ == "__main__":
+    render_institutional_desk(show_personal_ledger=False, configure_page=True)
