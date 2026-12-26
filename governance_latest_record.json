@@ -1,94 +1,94 @@
 {
-  "batch_id": "IC-20261225",
-  "generated_utc": "2026-12-25 01:30 UTC",
+  "batch_id": "IC-20261226",
+  "generated_utc": "2026-12-26 01:27 UTC",
   "overall_status": "PASS",
   "cash_reserve_pct": 10.0,
   "max_position_pct": 19.92,
   "measured_risk": {
-    "observations": 249,
+    "observations": 250,
     "start_date": "2025-12-29",
-    "end_date": "2026-12-23",
-    "cov_ann_vol_pct": 16.37,
-    "tracking_error_ann_pct": 9.02,
+    "end_date": "2026-12-24",
+    "cov_ann_vol_pct": 16.34,
+    "tracking_error_ann_pct": 9.01,
     "var_95_daily_pct": 1.59,
     "cvar_95_daily_pct": 2.12,
-    "var_95_ann_equiv_pct": 25.32,
+    "var_95_ann_equiv_pct": 25.31,
     "cvar_95_ann_equiv_pct": 33.72,
     "realized_max_dd_pct": 11.11,
     "method": "Sample covariance (ddof=1, 252d) & empirical 5% tail (historical VaR/ES)"
   },
   "recommendations": [
     {
-      "Rec_ID": "REC-20261225-001",
+      "Rec_ID": "REC-20261226-001",
       "Ticker": "LOW",
       "Weight_Pct": 19.92,
       "Data_Layer": "Measured",
       "Confidence_Tier": "Measured (4/4 Core Live)",
       "Missing_Fields": "None",
-      "Updated_UTC": "2026-12-25 01:30 UTC",
+      "Updated_UTC": "2026-12-26 01:27 UTC",
       "Status": "PASS",
       "Failed_Gates": [],
-      "Evidence": "Weight 19.92%; live price $218.14; 4 cash payouts in 365d ($4.9/sh, 1.57% after 30% tax); 1Y vol 29.84%; beta vs SPY 0.55"
+      "Evidence": "Weight 19.92%; live price $219.4; 4 cash payouts in 365d ($4.9/sh, 1.56% after 30% tax); 1Y vol 29.79%; beta vs SPY 0.55"
     },
     {
-      "Rec_ID": "REC-20261225-002",
+      "Rec_ID": "REC-20261226-002",
       "Ticker": "AVGO",
       "Weight_Pct": 18.02,
       "Data_Layer": "Measured",
       "Confidence_Tier": "Measured (4/4 Core Live)",
       "Missing_Fields": "None",
-      "Updated_UTC": "2026-12-25 01:30 UTC",
+      "Updated_UTC": "2026-12-26 01:27 UTC",
       "Status": "PASS",
       "Failed_Gates": [],
-      "Evidence": "Weight 18.02%; live price $399.65; 4 cash payouts in 365d ($2.67/sh, 0.47% after 30% tax); 1Y vol 49.92%; beta vs SPY 1.96"
+      "Evidence": "Weight 18.02%; live price $398.38; 4 cash payouts in 365d ($2.67/sh, 0.47% after 30% tax); 1Y vol 49.82%; beta vs SPY 1.96"
     },
     {
-      "Rec_ID": "REC-20261225-003",
+      "Rec_ID": "REC-20261226-003",
       "Ticker": "JEPQ",
       "Weight_Pct": 17.32,
       "Data_Layer": "Measured",
       "Confidence_Tier": "Measured (4/4 Core Live)",
       "Missing_Fields": "None",
-      "Updated_UTC": "2026-12-25 01:30 UTC",
+      "Updated_UTC": "2026-12-26 01:27 UTC",
       "Status": "PASS",
       "Failed_Gates": [],
-      "Evidence": "Weight 17.32%; live price $55.4; 12 cash payouts in 365d ($7.037/sh, 8.89% after 30% tax); 1Y vol 19.96%; beta vs SPY 1.14"
+      "Evidence": "Weight 17.32%; live price $55.57; 12 cash payouts in 365d ($7.037/sh, 8.86% after 30% tax); 1Y vol 19.92%; beta vs SPY 1.14"
     },
     {
-      "Rec_ID": "REC-20261225-004",
+      "Rec_ID": "REC-20261226-004",
       "Ticker": "SCHD",
       "Weight_Pct": 15.92,
       "Data_Layer": "Measured",
       "Confidence_Tier": "Measured (4/4 Core Live)",
       "Missing_Fields": "None",
-      "Updated_UTC": "2026-12-25 01:30 UTC",
+      "Updated_UTC": "2026-12-26 01:27 UTC",
       "Status": "PASS",
       "Failed_Gates": [],
-      "Evidence": "Weight 15.92%; live price $34.51; 4 cash payouts in 365d ($1.057/sh, 2.14% after 30% tax); 1Y vol 12.72%; beta vs SPY 0.29"
+      "Evidence": "Weight 15.92%; live price $34.82; 4 cash payouts in 365d ($1.057/sh, 2.13% after 30% tax); 1Y vol 12.72%; beta vs SPY 0.3"
     },
     {
-      "Rec_ID": "REC-20261225-005",
+      "Rec_ID": "REC-20261226-005",
       "Ticker": "MAIN",
       "Weight_Pct": 15.22,
       "Data_Layer": "Measured",
       "Confidence_Tier": "Measured (4/4 Core Live)",
       "Missing_Fields": "None",
-      "Updated_UTC": "2026-12-25 01:30 UTC",
+      "Updated_UTC": "2026-12-26 01:27 UTC",
       "Status": "PASS",
       "Failed_Gates": [],
-      "Evidence": "Weight 15.22%; live price $59.34; 16 cash payouts in 365d ($4.35/sh, 5.13% after 30% tax); 1Y vol 24.46%; beta vs SPY 0.55"
+      "Evidence": "Weight 15.22%; live price $59.56; 16 cash payouts in 365d ($4.35/sh, 5.11% after 30% tax); 1Y vol 24.41%; beta vs SPY 0.55"
     },
     {
-      "Rec_ID": "REC-20261225-006",
+      "Rec_ID": "REC-20261226-006",
       "Ticker": "JEPI",
       "Weight_Pct": 13.61,
       "Data_Layer": "Measured",
       "Confidence_Tier": "Measured (4/4 Core Live)",
       "Missing_Fields": "None",
-      "Updated_UTC": "2026-12-25 01:30 UTC",
+      "Updated_UTC": "2026-12-26 01:27 UTC",
       "Status": "PASS",
       "Failed_Gates": [],
-      "Evidence": "Weight 13.61%; live price $56.77; 12 cash payouts in 365d ($4.602/sh, 5.68% after 30% tax); 1Y vol 10.93%; beta vs SPY 0.54"
+      "Evidence": "Weight 13.61%; live price $57.06; 12 cash payouts in 365d ($4.602/sh, 5.65% after 30% tax); 1Y vol 10.92%; beta vs SPY 0.54"
     }
   ]
 }
